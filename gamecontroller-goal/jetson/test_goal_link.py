@@ -117,6 +117,17 @@ class GoalLinkTest(unittest.TestCase):
             thread.join()
             self.assertEqual(seen, ["0002"])
 
+    def test_answer_for_the_detector(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(folder + "/0001")
+            for step, recorded in ((1, True), (3, True), (4, False), (2, False)):
+                code, text = goal_link.deliver(StandIn([step]).address, DEVICE)
+                goal_link.write_answer(folder, "0001", code, text)
+                with open(folder + "/0001/gc.json") as f:
+                    answer = json.load(f)
+                self.assertEqual((answer["recorded"], answer["text"]), (recorded, goal_link.OUTCOMES[step][1]))
+            goal_link.write_answer(folder, "0009", 1, "deleted meanwhile")
+
 
 if __name__ == "__main__":
     unittest.main()

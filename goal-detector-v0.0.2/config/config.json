@@ -52,6 +52,6 @@
   },
   "events": {
     "dir": "data/events",
-    "keep": 200
+    "keep": 1000
   }
 }

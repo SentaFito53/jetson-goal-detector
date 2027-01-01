@@ -200,17 +200,21 @@
   });
 
   // ------------------------------------------------------------------ events
+  function result(e) {
+    if (e.result) return { status: e.result.recorded ? "sent" : "failed", text: e.result.recorded ? "recorded" : "not recorded", message: e.result.reason };
+    return { status: "disabled", text: "waiting", message: "" };
+  }
   function loadEvents() {
     api("GET", "/api/events").then(function (list) {
       state.events = list;
       if (!list.length) { $("eventList").innerHTML = '<p class="muted">No goals yet.</p>'; $("viewer").hidden = true; return; }
       if (state.selEvent === null || !list.some(function (e) { return e.id === state.selEvent; })) { state.selEvent = list[0].id; state.selFrame = list[0].frames || 1; }
       $("eventList").innerHTML = list.map(function (e) {
-        var gc = e.gc || { status: "disabled" };
+        var gc = result(e);
         return '<button type="button" class="event' + (e.id === state.selEvent ? " active" : "") + '" data-id="' + e.id + '">' +
           '<span class="id">#' + e.id + "</span><span><div>" + esc(e.time) + '</div><div class="meta">conf ' +
           (e.confidence != null ? e.confidence.toFixed(2) : "—") + " · " + esc(e.method) + "</div></span>" +
-          '<span class="chip ' + esc(gc.status) + '" title="' + esc(gc.message || "") + '">GC ' + esc(gc.status) + "</span></button>";
+          '<span class="chip ' + esc(gc.status) + '" title="' + esc(gc.message || "") + '">' + esc(gc.text) + "</span></button>";
       }).join("");
       Array.prototype.forEach.call(document.querySelectorAll(".event"), function (b) {
         b.addEventListener("click", function () {
@@ -236,9 +240,9 @@
     Array.prototype.forEach.call($("thumbs").children, function (b) {
       b.addEventListener("click", function () { state.selFrame = +b.getAttribute("data-f"); renderViewer(); });
     });
-    var gc = e.gc || {};
+    var gc = result(e);
     $("viewerInfo").textContent = "Goal #" + e.id + " · frame " + state.selFrame + "/" + e.frames + " · GameController: " +
-      (gc.status || "—") + (gc.message ? " (" + gc.message + ")" : "");
+      gc.text + (gc.message ? " (" + gc.message + ")" : "");
   }
   $("clearEvents").addEventListener("click", function () {
     if (!confirm("Delete all saved goal events and their pictures?")) return;

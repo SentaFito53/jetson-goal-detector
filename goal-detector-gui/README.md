@@ -9,14 +9,19 @@ Open it with the **Goal Detector** icon on the desktop, or `python3 ~/goal-detec
 - **Start** runs the detector and the program that sends goals to the GameController. **Stop** ends both.
 - Closing the window doesn't stop them. When it is opened again it shows what is running.
 - **Set goal area** shows the live camera picture without drawings (made brighter on the screen when the lab is dark).
-  *Find goal line* finds the white line and suggests the area behind it. Check that the yellow line is on the edge
-  of the line inside the goal, drag points if needed, then *Save goal area*. *Goal is on the other side* changes the
-  side. The corners can also be clicked by hand. Needed again whenever the camera moves.
+  It takes 3 clicks: both ends of the goal line, then anywhere inside the goal. The area is then drawn over that whole
+  side of the picture. *Find goal line* does all 3 by itself. Check that the yellow line is on the edge of the white
+  line inside the goal, drag points if needed, then *Save goal area*. Needed again whenever the camera moves.
   The old area is kept in the detector's `config/calibration-DATE.json`; *Load previous area* shows the area in use,
   and when pressed again the one before.
 
+- The big number is the goals that the **GameController counted** since the start. The small one below is the goals it
+  didn't count (the game wasn't in Playing, no connection, ...).
+- **Goal history** lists all goals with the reason and the photo. The same list is in the detector's `data/goals.csv`.
+
 The detector (`~/goal-detector-v0.0.2`) got one addition for this: `/frame.jpg` in `web.py`, the camera picture without
-drawings. The sender (`~/goal-link`) is not changed.
+drawings. The sender (`~/goal-link`) writes
+the GameController's answer into the folder of each goal (`gc.json`).
 `config.json` holds their folders and the address of the GameController PC.
 The live view is only made while the window is visible.
 

@@ -20,6 +20,10 @@ logs/
 /goal-detector-v0.0.2/data/
 /goal-detector-v0.0.2/config/calibration*.json
 /goal-detector-gui/config.json
+# show a person's foot and the real goal history
+/goal-detector-gui/screenshots/goal-history.png
+/goal-detector-gui/screenshots/recorded-and-not-recorded.png
+/goal-detector-gui/screenshots/three-point-calibration.png
 /gamecontroller-goal/usb/
 /gamecontroller-goal/hsl-gamecontroller/
 /benchmark/hosts.sh

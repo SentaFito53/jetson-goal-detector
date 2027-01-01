@@ -44,6 +44,7 @@ OUTCOMES = {
     6: (False, "goal ignored: another goal is waiting for the operator"),
     7: (False, "goal ignored: choose left or right for this device in the GameController"),
 }
+RECORDED = (1, 3)  # 3: counted, but the first answer got lost
 
 
 class Refused(Exception):
@@ -124,7 +125,13 @@ def exchange(address, device, kind, event_id, age_s, timeout, bind):
 
 
 def send(address, device, test=False, timeout=2.0, bind="", detected=None):
-    """Send a goal (or a test) and try again until it is too old. Returns (ok, text).
+    """Send a goal (or a test) and try again until it is too old. Returns (ok, text)."""
+    code, text = deliver(address, device, test, timeout, bind, detected)
+    return OUTCOMES.get(code, (False, ""))[0], text
+
+
+def deliver(address, device, test=False, timeout=2.0, bind="", detected=None):
+    """Like send, but returns (outcome code or None, text).
 
     The event ID stays the same for all tries, so that the goal can't count twice.
     detected is the time.monotonic() at which the goal was detected.
@@ -135,14 +142,14 @@ def send(address, device, test=False, timeout=2.0, bind="", detected=None):
         started = time.monotonic()
         try:
             code = exchange(address, device, TEST if test else GOAL, event_id, started - detected, timeout, bind)
-            ok, text = OUTCOMES.get(code, (False, "unknown outcome %d" % code))
-            return ok, "%s (%d ms)" % (text, (time.monotonic() - started) * 1000)
+            text = OUTCOMES.get(code, (False, "unknown outcome %d" % code))[1]
+            return code, "%s (%d ms)" % (text, (time.monotonic() - started) * 1000)
         except Refused as e:
-            return False, str(e)
+            return None, str(e)
         except (OSError, EOFError) as e:
             error = str(e) or "connection closed"
         if test or time.monotonic() + RETRY_S - detected > MAX_AGE_S:
-            return False, "no connection to %s:%d: %s" % (address[0], address[1], error)
+            return None, "no connection to %s:%d: %s" % (address[0], address[1], error)
         time.sleep(RETRY_S)
 
 
@@ -164,18 +171,24 @@ def stay_connected(address, device, timeout=2.0, bind="", stop=None, interval=ST
         stop.wait(interval)
 
 
-def read_events(directory):
-    """Returns the goals that the goal detector app has stored, as a set of (folder, time)."""
+def read_events(directory, known=()):
+    """Returns the names of the goals that the goal detector app has stored.
+
+    Goals in known are not read again, so that many stored goals don't cost time.
+    """
     found = set()
     try:
         names = os.listdir(directory)
     except OSError:
         return found
     for name in names:
-        if name.isdigit():
+        if name in known:
+            found.add(name)
+        elif name.isdigit():
             try:
                 with open(os.path.join(directory, name, "meta.json")) as f:
-                    found.add((name, json.load(f)["time"]))
+                    json.load(f)["time"]
+                found.add(name)
             except (OSError, ValueError, KeyError):
                 pass  # not completely written yet
     return found
@@ -185,11 +198,22 @@ def watch(directory, on_goal, stop=None, interval=0.05):
     """Call on_goal(name, detected) for every goal that is stored from now on."""
     known = read_events(directory)
     while stop is None or not stop.is_set():
-        for event in sorted(read_events(directory) - known):
-            # The file is rewritten when the app updates it, so events are never removed here.
-            known.add(event)
-            on_goal(event[0], time.monotonic())
+        events = read_events(directory, known)
+        for event in sorted(events - known):
+            on_goal(event, time.monotonic())
+        known = events  # a deleted goal is forgotten: its number may be used again
         time.sleep(interval)
+
+
+def write_answer(directory, name, code, text):
+    """Tell the goal detector app what the GameController answered: gc.json in the folder of the goal."""
+    path = os.path.join(directory, name, "gc.json")
+    try:
+        with open(path + ".tmp", "w") as f:
+            json.dump({"recorded": code in RECORDED, "code": code, "text": re.sub(r" \(\d+ ms\)$", "", text)}, f)
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        log("could not write %s: %s" % (path, e))
 
 
 def main():
@@ -222,8 +246,8 @@ def main():
         sys.exit(str(e))
     address = (args.host, args.port)
 
-    def report(name, test, detected=None):
-        ok, text = send(address, device, test, args.timeout, args.bind, detected)
+    def report(name, test):
+        ok, text = send(address, device, test, args.timeout, args.bind)
         log("%s: %s: %s" % (device.name, name, text))
         return ok
 
@@ -232,9 +256,13 @@ def main():
             sys.exit("The events folder %s does not exist." % args.path)
         log("%s is waiting for goals in %s" % (device.name, args.path))
         threading.Thread(target=stay_connected, args=(address, device, args.timeout, args.bind), daemon=True).start()
+
+        def goal(name, detected):
+            code, text = deliver(address, device, False, args.timeout, args.bind, detected)
+            log("%s: goal %s: %s" % (device.name, name, text))
+            write_answer(args.path, name, code, text)
         try:
-            watch(args.path, lambda name, detected: threading.Thread(
-                target=report, args=("goal %s" % name, False, detected)).start())
+            watch(args.path, lambda name, detected: threading.Thread(target=goal, args=(name, detected)).start())
         except KeyboardInterrupt:
             pass
     else:
