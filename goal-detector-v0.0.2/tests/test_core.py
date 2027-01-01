@@ -112,6 +112,10 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(play([[]] * 40 + foot + rest), [])
         self.assertEqual(play([[]] * 40 + rest), [])
 
+    def test_foot_that_looks_like_a_ball_in_one_picture(self):
+        foot = [[ball_at(320, 40 + 10 * i, 0.9) + (0.3 if i % 5 == 0 else 0.1,)] for i in range(20)]
+        self.assertEqual(play([[]] * 40 + foot + foot[-1:] * 100), [])
+
     def test_weak_box_never_counts(self):
         self.assertEqual(play([[]] * 40 + [[ball_at(320, 230, 0.5) + (0.5,)]] * 200), [])
 

@@ -163,6 +163,7 @@ class Pipeline(object):
         meta = {
             "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp)),
             "confidence": round(ball[4], 3) if ball else None,
+            "look": round(ball[5], 2) if ball else None,
             "method": cfg["goal"]["method"],
             "team_id": gc["team_id"],
             "gc": {"status": "sending" if gc["enabled"] else "disabled", "message": ""},

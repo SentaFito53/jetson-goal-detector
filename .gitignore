@@ -24,6 +24,9 @@ logs/
 /goal-detector-gui/screenshots/goal-history.png
 /goal-detector-gui/screenshots/recorded-and-not-recorded.png
 /goal-detector-gui/screenshots/three-point-calibration.png
+# contain the BFC logo
+/goal-detector-gui/icon.png
+/goal-detector-gui/screenshots/new-icon.png
 /gamecontroller-goal/usb/
 /gamecontroller-goal/hsl-gamecontroller/
 /benchmark/hosts.sh

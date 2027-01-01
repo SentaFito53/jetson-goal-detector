@@ -2,8 +2,8 @@
 them up to 0.95, so the confidence alone can't tell them from the ball.
 
 A ball has bright white parts (or is strongly orange); skin and clothes have neither. Checked with the
-88 ball boxes and 49 foot, hand, leg and shoe boxes of the goal pictures of 2027-01-01: every foot, hand
-and leg gives 0.05 or less, nearly every ball more than 0.13. A shoe with white parts still looks like a ball.
+goal pictures of 2027-01-01: a foot or leg gives 0.15 or less, a fast ball 0.23 or more in most pictures.
+One picture can be wrong, so goal_logic.py uses the average. A shoe with white parts still looks like a ball.
 """
 
 import numpy as np

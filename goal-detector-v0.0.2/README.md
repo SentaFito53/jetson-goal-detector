@@ -196,7 +196,7 @@ Pengaturan bertanda *restart* di GUI (kamera, backend, port) baru berlaku setela
 ## Update of 2027-01-01
 
 - **One ball.** Only the box with the highest confidence is the ball, if its confidence was at least `goal.ball_conf`
-  (0.6) and at least `goal.ball_look` (10%) of it is white or orange. Everything else is shown as "other" in orange and
+  (0.6) and on average at least `goal.ball_look` (20%) of it is white or orange. Everything else is shown as "other" in orange and
   can't score. Feet, hands and legs are refused this way; a shoe with white parts is not. A second real ball that is
   seen better hides the first one.
 - **Recorded or not.** `goal_link.py` writes the GameController's answer into the folder of the goal (`gc.json`).

@@ -532,6 +532,10 @@ def main():
     ap.add_argument("--start", action="store_true", help="also start the detector (used when the Jetson turns on)")
     args = ap.parse_args()
     root = tk.Tk(className="goal-detector")
+    try:
+        root.iconphoto(True, tk.PhotoImage(file=os.path.join(here, "icon.png"), master=root))
+    except tk.TclError:
+        pass  # the window works without its icon
     lock = open(args.config + ".lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

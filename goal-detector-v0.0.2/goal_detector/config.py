@@ -41,7 +41,7 @@ DEFAULTS = {
         "max_miss_frames": 1,   # frames the ball may be undetected without breaking confirmation
         "cooldown_s": 3.0,
         "ball_conf": 0.6,       # only the best box counts as the ball, and only from this confidence
-        "ball_look": 0.10,      # ...and if this share of it is white or orange (feet and hands: below 0.06); 0 = off
+        "ball_look": 0.20,      # ...and if this share of it is white or orange (feet up to about 0.15); 0 = off
         "auto_arm": True,       # start monitoring automatically on boot
     },
     "gc": {

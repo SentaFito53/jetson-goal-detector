@@ -31,7 +31,7 @@ GATE = 0.8           # a ball may be this many ball sizes away from where it was
 FAR_GATE = 3.0       # the same for a ball that was not found near: it may have been shot
 RESTING = 3.0        # a ball that is slower than this many ball sizes per second did not jump far
 SAME_SPOT = 0.5      # in ball sizes
-LOOK_S = 0.3         # a ball may look different for this long (blurred, or only its red part in view)
+LOOKS = 5            # a ball must look like one on average over this many pictures (a foot does now and then)
 BEST_S = 0.1         # a ball may lose the first place for this long
 FADE = 0.4           # a track keeps its best confidence, which fades to this share within a second
 
@@ -77,17 +77,20 @@ class Track(object):
         self.in_count = self.out_count = self.miss = 0
         self.score = 0.0          # best confidence, fading
         self.scored_at = now
-        self.looked = self.best = None  # when it last looked like a ball, and when it was the best one
+        self.looks = []           # how much it looked like a ball in the last pictures
+        self.looked = False       # did it ever look like a ball?
+        self.best = None          # when it was the best one
 
     def rate(self, box, now, min_look):
         """box may have a 6th value: how much it looks like a ball."""
         self.score = max(box[4], self.score * FADE ** max(0.0, now - self.scored_at))
         self.scored_at = now
-        if len(box) < 6 or box[5] >= min_look:
-            self.looked = now
+        self.looks = (self.looks + [box[5] if len(box) > 5 else 1.0])[-LOOKS:]
+        self.looks_now = sum(self.looks) / len(self.looks) >= min_look
+        self.looked = self.looked or self.looks_now
 
-    def is_candidate(self, now, min_conf):
-        return self.looked is not None and now - self.looked <= LOOK_S and self.score >= min_conf
+    def is_candidate(self, min_conf):
+        return self.looks_now and self.score >= min_conf
 
     def expected(self, now):
         dt = min(now - self.seen, LOST_AFTER_S)
@@ -153,7 +156,7 @@ class GoalLogic(object):
         seen = self._follow(balls, inside, now, absent)
         for t in seen:
             t.rate(t.box, now, min_look)
-        best = [t for t in seen if t.is_candidate(now, min_conf)]
+        best = [t for t in seen if t.is_candidate(min_conf)]
         best = max(best, key=lambda t: t.score) if best else None
         if best:
             best.best = now
@@ -190,7 +193,7 @@ class GoalLogic(object):
 
         if best and best.in_count and not best.held:
             self.state = CONFIRMING
-        elif starting or any(t.held and t.looked is not None for t in self.tracks):
+        elif starting or any(t.held and t.looked for t in self.tracks):
             self.state = LOCKED
         else:
             self.state = READY
