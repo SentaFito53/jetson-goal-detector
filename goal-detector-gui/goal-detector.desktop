@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Goal Detector
+Comment=Start, stop and calibrate the goal detector
+Exec=python3 /home/nano/goal-detector-gui/gui.py
+Path=/home/nano/goal-detector-gui
+Icon=camera-web
+Terminal=false
+StartupWMClass=goal-detector
+Categories=Utility;

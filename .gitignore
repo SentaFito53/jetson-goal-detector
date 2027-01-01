@@ -1,0 +1,27 @@
+# Everything is left out unless it is listed here, so that photos, keys and drafts are not published by accident.
+/*
+!/.gitignore
+!/README.md
+!/INSTALL.md
+!/goal-detector-v0.0.2/
+!/goal-detector-gui/
+!/gamecontroller-goal/
+!/benchmark/
+!/dataset-tools/
+
+.DS_Store
+__pycache__/
+*.log
+logs/
+*.key
+*.keys
+*.engine
+
+/goal-detector-v0.0.2/data/
+/goal-detector-v0.0.2/config/calibration*.json
+/goal-detector-gui/config.json
+/gamecontroller-goal/usb/
+/gamecontroller-goal/hsl-gamecontroller/
+/benchmark/hosts.sh
+/benchmark/transfer/*/*
+!/benchmark/transfer/*/*.csv

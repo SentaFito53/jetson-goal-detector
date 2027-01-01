@@ -1,0 +1,8 @@
+{
+  "detector_dir": "~/goal-detector-v0.0.2",
+  "detector_args": [],
+  "port": 8080,
+  "send_goals": true,
+  "link_dir": "~/goal-link",
+  "gamecontroller_host": "192.168.10.1"
+}

@@ -1,0 +1,14 @@
+{
+  "input": [512, 288],
+  "epochs": 100,
+  "seeds": [0],
+  "models": {
+    "yolov5n":          {"type": "yolov5", "weights": "yolov5n.pt", "batch": 32},
+    "yolov5gl":         {"type": "yolov5", "weights": "yolov5n.pt", "cfg": "models/yolov5gl.yaml", "batch": 32, "enabled": false},
+    "yolov8n":          {"type": "ultralytics", "weights": "yolov8n.pt", "batch": 32},
+    "yolo11n":          {"type": "ultralytics", "weights": "yolo11n.pt", "batch": 32},
+    "yolo26n":          {"type": "ultralytics", "weights": "yolo26n.pt", "batch": 32},
+    "nanodet_plus_m":   {"type": "nanodet", "weights": "nanodet-plus-m_416_checkpoint.ckpt", "batch": 32},
+    "ssd_mobilenetv2":  {"type": "ssd", "batch": 32}
+  }
+}

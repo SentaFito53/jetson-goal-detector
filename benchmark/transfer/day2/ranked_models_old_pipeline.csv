@@ -1,0 +1,7 @@
+rank,model,score,mAP50-95,mAP50,missed_balls,false_boxes,fps_with_camera,fps_model_only,ms_per_frame,ram_MB,params_M,GFLOPs,input,measured_on
+1,yolov5n,100.0,0.897,0.990,1,1,21.3,49.1,20.36,894,1.797,1.49,512x288,Jetson FP16
+2,yolo26n,94.2,0.894,0.980,2,2,18.9,37.6,26.58,1202,2.405,1.91,512x288,Jetson FP16
+3,yolov8n,92.4,0.887,0.990,1,1,18.3,36.6,27.32,1203,3.148,3.11,512x288,Jetson FP16
+4,yolo11n,92.3,0.890,0.980,2,2,18.2,35.0,28.59,1198,2.612,2.3,512x288,Jetson FP16
+5,nanodet_plus_m,86.5,0.891,1.000,0,1,15.7,26.8,37.34,1204,1.165,1.33,512x288,Jetson FP16
+6,ssd_mobilenetv2,84.6,0.895,0.989,2,2,14.8,24.3,41.23,1209,3.049,2.1,512x288,Jetson FP16

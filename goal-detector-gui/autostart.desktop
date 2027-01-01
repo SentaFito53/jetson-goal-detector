@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Goal Detector
+Comment=Opens the window and starts the goal detector when the desktop starts
+Exec=python3 /home/nano/goal-detector-gui/gui.py --start
+Path=/home/nano/goal-detector-gui
+Icon=camera-web
+Terminal=false
+StartupWMClass=goal-detector
+Categories=Utility;

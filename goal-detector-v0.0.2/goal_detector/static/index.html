@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goal Detector</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 48 48" width="28" height="28" aria-hidden="true"><path d="M6 38V12h36v26" fill="none" stroke="#000" stroke-width="3.5" stroke-linejoin="round"/><path d="M2 38h44" stroke="#FACC15" stroke-width="4"/><circle cx="24" cy="30" r="5"/></svg>
+    <div>
+      <div class="brand-name">Goal Detector</div>
+      <div class="brand-sub"><span id="devName">—</span> · v<span id="version">—</span></div>
+    </div>
+  </div>
+  <div class="pills">
+    <span class="pill" id="statePill">—</span>
+    <span class="pill" id="gcPill">GC —</span>
+  </div>
+  <button class="btn btn-primary" id="armBtn" type="button">Start monitoring</button>
+</header>
+
+<div class="banner" id="goalBanner" hidden>
+  <strong>GOAL</strong> <span id="goalBannerText"></span>
+</div>
+
+<main class="layout">
+  <section class="card view">
+    <div class="stage" id="stage">
+      <div class="imgwrap" id="imgwrap">
+        <img id="stream" alt="Live camera view with detections">
+        <svg id="overlay" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="paused" id="pausedMsg" hidden>
+          <p>Video paused to save power. Detection keeps running.</p>
+          <button class="btn" type="button" id="resumeBtn">Show video</button>
+        </div>
+      </div>
+      <div class="calib-hint" id="calibHint" hidden></div>
+    </div>
+    <div class="stats">
+      <div><span class="k">Camera</span><span class="v" id="sCam">—</span></div>
+      <div><span class="k">Detection</span><span class="v" id="sDet">—</span></div>
+      <div><span class="k">Inference</span><span class="v" id="sInf">—</span></div>
+      <div><span class="k">Ball</span><span class="v" id="sBall">—</span></div>
+      <div><span class="k">Goals</span><span class="v" id="sGoals">0</span></div>
+      <button class="btn btn-small" type="button" id="videoBtn">Pause video</button>
+    </div>
+  </section>
+
+  <aside class="card side">
+    <nav class="tabs" role="tablist">
+      <button role="tab" class="tab active" data-tab="status" type="button">Status</button>
+      <button role="tab" class="tab" data-tab="calib" type="button">Calibrate</button>
+      <button role="tab" class="tab" data-tab="events" type="button">Events</button>
+      <button role="tab" class="tab" data-tab="settings" type="button">Settings</button>
+    </nav>
+
+    <div class="panel" id="tab-status">
+      <div id="warnings"></div>
+      <dl class="kv" id="statusList"></dl>
+      <div class="row-btns">
+        <button class="btn" type="button" id="restartBtn">Restart service</button>
+      </div>
+    </div>
+
+    <div class="panel" id="tab-calib" hidden>
+      <p class="help">Mark the goal zone: the area on the ground <b>behind the goal line</b>, between the posts.
+        Click 4 corners on the video, in this order:</p>
+      <ol class="steps" id="calibSteps">
+        <li>Base of the left post</li>
+        <li>Base of the right post</li>
+        <li>Back-right corner of the goal</li>
+        <li>Back-left corner of the goal</li>
+      </ol>
+      <p class="muted" id="calibInfo">—</p>
+      <div class="row-btns">
+        <button class="btn btn-primary" type="button" id="calibStart">Start marking</button>
+        <button class="btn" type="button" id="calibUndo" disabled>Undo</button>
+        <button class="btn" type="button" id="calibCancel" disabled>Cancel</button>
+      </div>
+      <div class="row-btns">
+        <button class="btn btn-green" type="button" id="calibSave" disabled>Save zone</button>
+        <button class="btn btn-red-outline" type="button" id="calibClear">Clear zone</button>
+      </div>
+    </div>
+
+    <div class="panel" id="tab-events" hidden>
+      <div class="viewer" id="viewer" hidden>
+        <img id="viewerImg" alt="Goal event frame">
+        <div class="thumbs" id="thumbs"></div>
+        <p class="muted" id="viewerInfo"></p>
+      </div>
+      <div class="events" id="eventList"><p class="muted">No goals yet.</p></div>
+      <div class="row-btns">
+        <button class="btn btn-red-outline" type="button" id="clearEvents">Delete all events</button>
+      </div>
+    </div>
+
+    <div class="panel" id="tab-settings" hidden>
+      <form id="settingsForm" autocomplete="off">
+        <fieldset>
+          <legend>Detection</legend>
+          <label>Ball confidence threshold <output id="confOut"></output>
+            <input type="range" name="model.conf_threshold" min="0.05" max="0.95" step="0.05"></label>
+          <div class="grid2">
+            <label>Ball class ID <input type="number" name="model.ball_class_id" min="0" max="999"></label>
+            <label>NMS threshold <input type="number" name="model.nms_threshold" min="0.1" max="0.9" step="0.05"></label>
+          </div>
+          <label>Backend <span class="tag">restart</span>
+            <select name="model.backend">
+              <option value="auto">Auto (TensorRT → OpenCV)</option>
+              <option value="tensorrt">TensorRT</option>
+              <option value="opencv">OpenCV DNN (CPU)</option>
+              <option value="mock">Mock (no model)</option>
+            </select></label>
+        </fieldset>
+        <fieldset>
+          <legend>Goal rule</legend>
+          <label>Ball counts as in the zone when
+            <select name="goal.method">
+              <option value="full">the whole ball box is inside</option>
+              <option value="center">the bottom-centre of the ball is inside</option>
+              <option value="overlap">part of the ball box is inside (overlap %)</option>
+            </select></label>
+          <div class="grid2">
+            <label>Overlap % (0–1) <input type="number" name="goal.overlap_pct" min="0.1" max="1" step="0.05"></label>
+            <label>Confirm frames <input type="number" name="goal.confirm_frames" min="1" max="30"></label>
+            <label>Release frames (ball seen outside) <input type="number" name="goal.release_frames" min="1" max="300"></label>
+            <label>Release after ball gone (s) <input type="number" name="goal.absent_release_s" min="1" max="120" step="0.5"></label>
+            <label>Cooldown (s) <input type="number" name="goal.cooldown_s" min="0" max="60" step="0.5"></label>
+          </div>
+          <label class="check"><input type="checkbox" name="goal.auto_arm"> Start monitoring automatically on boot</label>
+        </fieldset>
+        <fieldset>
+          <legend>GameController</legend>
+          <label class="check"><input type="checkbox" name="gc.enabled"> Send goals to GameController</label>
+          <div class="grid2">
+            <label>Address <input type="text" name="gc.host"></label>
+            <label>Port <input type="number" name="gc.port" min="1" max="65535"></label>
+          </div>
+          <label>Send from network (blank = automatic, or eth0, wlan0, or this device's IP)
+            <input type="text" name="gc.bind" placeholder="automatic"></label>
+          <label>Goals in this goal count for
+            <select name="gc.team_id">
+              <option value="1">Team 1 (home)</option>
+              <option value="2">Team 2 (away)</option>
+            </select></label>
+          <button class="btn" type="button" id="gcCheck">Test connection</button>
+          <span class="muted" id="gcCheckOut"></span>
+        </fieldset>
+        <fieldset>
+          <legend>Camera <span class="tag">restart</span></legend>
+          <div class="grid2">
+            <label>Source <input type="text" name="camera.source"></label>
+            <label>FPS <input type="number" name="camera.fps" min="5" max="120"></label>
+            <label>Width <input type="number" name="camera.width" min="160" max="1920"></label>
+            <label>Height <input type="number" name="camera.height" min="120" max="1080"></label>
+          </div>
+          <label class="check"><input type="checkbox" name="camera.flip"> Rotate 180°</label>
+        </fieldset>
+        <fieldset>
+          <legend>Video in this page</legend>
+          <div class="grid2">
+            <label>Stream FPS <input type="number" name="web.stream_fps" min="1" max="30"></label>
+            <label>Stream width <input type="number" name="web.stream_width" min="160" max="1920"></label>
+          </div>
+          <label>Device name <input type="text" name="device.name"></label>
+        </fieldset>
+        <div class="row-btns sticky">
+          <button class="btn btn-primary" type="submit">Save settings</button>
+          <span class="muted" id="saveOut"></span>
+        </div>
+      </form>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
