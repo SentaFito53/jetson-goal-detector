@@ -171,10 +171,11 @@ def stay_connected(address, device, timeout=2.0, bind="", stop=None, interval=ST
         stop.wait(interval)
 
 
-def read_events(directory, known=()):
+def read_events(directory, known):
     """Returns the names of the goals that the goal detector app has stored.
 
-    Goals in known are not read again, so that many stored goals don't cost time.
+    Goals in known are not read again, so that many stored goals don't cost time. Goals that already have
+    a result are added to known.
     """
     found = set()
     try:
@@ -187,8 +188,11 @@ def read_events(directory, known=()):
         elif name.isdigit():
             try:
                 with open(os.path.join(directory, name, "meta.json")) as f:
-                    json.load(f)["time"]
-                found.add(name)
+                    goal = json.load(f)
+                if "result" in goal:  # an old goal that was moved here: never send it
+                    known.add(name)
+                if "time" in goal:
+                    found.add(name)
             except (OSError, ValueError, KeyError):
                 pass  # not completely written yet
     return found
@@ -196,7 +200,7 @@ def read_events(directory, known=()):
 
 def watch(directory, on_goal, stop=None, interval=0.05):
     """Call on_goal(name, detected) for every goal that is stored from now on."""
-    known = read_events(directory)
+    known = read_events(directory, set())
     while stop is None or not stop.is_set():
         events = read_events(directory, known)
         for event in sorted(events - known):
@@ -255,14 +259,16 @@ def main():
         if not args.path or not os.path.isdir(args.path):
             sys.exit("The events folder %s does not exist." % args.path)
         log("%s is waiting for goals in %s" % (device.name, args.path))
+        goals = os.path.join(args.path, ".goals")  # the photos are in the folder itself
+        os.makedirs(goals, exist_ok=True)
         threading.Thread(target=stay_connected, args=(address, device, args.timeout, args.bind), daemon=True).start()
 
         def goal(name, detected):
             code, text = deliver(address, device, False, args.timeout, args.bind, detected)
             log("%s: goal %s: %s" % (device.name, name, text))
-            write_answer(args.path, name, code, text)
+            write_answer(goals, name, code, text)
         try:
-            watch(args.path, lambda name, detected: threading.Thread(target=goal, args=(name, detected)).start())
+            watch(goals, lambda name, detected: threading.Thread(target=goal, args=(name, detected)).start())
         except KeyboardInterrupt:
             pass
     else:

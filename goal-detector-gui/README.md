@@ -21,7 +21,7 @@ Open it with the **Goal Detector** icon on the desktop, or `python3 ~/goal-detec
 
 The detector (`~/goal-detector-v0.0.2`) got one addition for this: `/frame.jpg` in `web.py`, the camera picture without
 drawings. The sender (`~/goal-link`) writes
-the GameController's answer into the folder of each goal (`gc.json`).
+the GameController's answer next to the data of each goal (`data/events/.goals`).
 `config.json` holds their folders and the address of the GameController PC.
 The live view is only made while the window is visible.
 

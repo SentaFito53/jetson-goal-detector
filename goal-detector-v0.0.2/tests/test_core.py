@@ -164,7 +164,7 @@ class EventTests(unittest.TestCase):
         self.dir = os.path.join(tempfile.mkdtemp(), "events")
 
     def answer(self, name, recorded, text):
-        with open(os.path.join(self.dir, name, "gc.json"), "w") as f:
+        with open(os.path.join(self.dir, ".goals", name, "gc.json"), "w") as f:
             json.dump({"recorded": recorded, "text": text}, f)
 
     def rows(self):
@@ -188,6 +188,46 @@ class EventTests(unittest.TestCase):
         self.assertEqual(len(self.rows()), 4)
         s.clear()
         self.assertEqual(events.EventStore(self.dir).next_id(), 5)
+
+    def test_photo_names(self):
+        s = events.EventStore(self.dir, keep=2)
+        for when in ("22:17:31", "22:17:31", "22:18:02"):
+            s.add(s.next_id(), [when.encode()], {"time": "2027-01-01 " + when})
+        folder, = [n for n in os.listdir(self.dir) if n != ".goals"]
+        self.assertRegex(folder, r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dir, folder))), ["22-17-31_2.jpg", "22-18-02.jpg"])
+        self.assertIsNone(s.frame_path(1, 1))
+        self.assertTrue(s.frame_path(3, 1).endswith(folder + "/22-18-02.jpg"))
+        s.clear()
+        self.assertEqual(os.listdir(self.dir), [".goals"])
+
+    def test_old_goals_are_moved(self):
+        def old(n, when, shots, **more):
+            os.makedirs(os.path.join(self.dir, n))
+            for i in range(shots):
+                with open(os.path.join(self.dir, n, "f%d.jpg" % (i + 1)), "w") as f:
+                    f.write("%s %d" % (n, i + 1))
+            with open(os.path.join(self.dir, n, "meta.json"), "w") as f:
+                json.dump(dict(more, id=int(n), frames=shots, time="2027-01-01 " + when), f)
+        done = {"recorded": True, "reason": "goal counted"}
+        old("0001", "21:27:24", 3, result=done)
+        old("0002", "21:30:00", 1, result=done)
+        old("0003", "22:16:17", 1)
+        with open(os.path.join(os.path.dirname(self.dir), "goals.csv"), "w") as f:
+            f.write(",".join(events.COLUMNS) + "\n1,2027-01-01,21:27:24,yes,goal counted,0.9,events/0001/f3.jpg,A\n"
+                    "2,2027-01-01,21:30:00,yes,goal counted,0.9,events/0002/f1.jpg,A\n")
+        for _ in range(2):  # the second start changes nothing
+            s = events.EventStore(self.dir)
+            self.assertEqual(sorted(os.listdir(self.dir)), [".goals", "2027-01-01_21-27-24", "2027-01-01_22-16-17"])
+            self.assertEqual(sorted(os.listdir(self.dir + "/2027-01-01_21-27-24")),
+                             ["21-27-24.jpg", "21-30-00.jpg"])
+            with open(s.frame_path(1, 1)) as f:
+                self.assertEqual(f.read(), "0001 3")
+            with open(s.csv_path, newline="") as f:
+                photos = [r["photo"] for r in csv.DictReader(f)]
+            self.assertEqual(photos, ["events/2027-01-01_21-27-24/21-27-24.jpg", "events/2027-01-01_21-27-24/21-30-00.jpg",
+                                      "events/2027-01-01_22-16-17/22-16-17.jpg"])
+        self.assertEqual(s.next_id(), 4)
 
     def test_photo_shows_the_whole_ball(self):
         p = Pipeline.__new__(Pipeline)

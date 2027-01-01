@@ -112,6 +112,7 @@ class GoalLinkTest(unittest.TestCase):
             store("0002")
             time.sleep(0.1)
             store("0002", gc="sent")
+            store("0003", result={"recorded": False})  # an old goal that was moved here
             time.sleep(0.1)
             stop.set()
             thread.join()
