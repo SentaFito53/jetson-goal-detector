@@ -10,6 +10,7 @@ import numpy as np
 
 from . import __version__
 from .backends import Detector
+from .ball_look import look
 from .camera import Camera
 from .events import EventStore
 from .gc_sender import check_connection, encode_frames, send_goal
@@ -22,6 +23,7 @@ BLUE = (235, 99, 37)      # #2563EB (BGR) — GameController blue-600
 YELLOW = (21, 204, 250)   # #FACC15 — yellow-400
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
+ORANGE = (22, 115, 249)   # #F97316 — things that are not the ball
 
 
 class Pipeline(object):
@@ -35,7 +37,8 @@ class Pipeline(object):
         self.detector = None
         self.detector_error = ""
         self.logic = GoalLogic()
-        self.events = EventStore(store.abspath(cfg["events"]["dir"]), cfg["events"]["keep"])
+        self.events = EventStore(store.abspath(cfg["events"]["dir"]), cfg["events"]["keep"],
+                                 device=cfg["device"]["name"])
         self.sys = SystemStats()
         self.ring = collections.deque(maxlen=max(1, min(10, int(cfg["gc"]["frames"]))))
 
@@ -53,6 +56,7 @@ class Pipeline(object):
         # stats
         self.det_fps = 0.0
         self.last_ball = None
+        self.others = 0           # boxes of the model that are not the ball
         self.last_delay = 0.0     # seconds from the picture to the decision
         self.frame_shape = (0, 0)
         self.goals = 0
@@ -65,6 +69,15 @@ class Pipeline(object):
         self.camera.start()
         self._thread = threading.Thread(target=self._run, name="pipeline", daemon=True)
         self._thread.start()
+        threading.Thread(target=self._answers, name="answers", daemon=True).start()
+
+    def _answers(self):
+        """Was the goal counted by the GameController?"""
+        while not self._stop.wait(0.2):
+            try:
+                self.events.check_answers()
+            except Exception:
+                log.exception("reading the GameController's answer failed")
 
     def stop(self):
         self._stop.set()
@@ -100,6 +113,7 @@ class Pipeline(object):
             cfg = self.store.get()
             try:
                 dets = self.detector.detect(frame) if self.detector else []
+                dets = [d + (look(frame, d),) for d in dets]
                 if self.detector:
                     self.detector_error = ""
             except Exception as e:
@@ -111,14 +125,14 @@ class Pipeline(object):
 
             with self._lock:
                 scored = self.logic.update(dets, frame.shape, points, cfg["goal"], stamp)
-                state, inside = self.logic.state, self.logic.inside
-            self.last_ball = scored or (dets[0] if dets else None)
+                state, inside, ball = self.logic.state, self.logic.inside, self.logic.ball
+            self.last_ball, self.others = ball, len(dets) - (1 if ball else 0)
             self.last_delay = time.time() - stamp
             self.frame_shape = frame.shape[:2]
-            self.ring.append((frame, dets, inside))
+            self.ring.append((frame, dets, inside, ball, stamp))
 
             if scored:
-                self._on_goal(cfg, scored)
+                self._on_goal(cfg, scored, points)
 
             n += 1
             now = time.time()
@@ -130,13 +144,12 @@ class Pipeline(object):
                 interval = 1.0 / max(1.0, float(cfg["web"]["stream_fps"]))
                 if now - self._last_stream_t >= interval:
                     self._last_stream_t = now
-                    self._publish(frame, dets, inside, points, state, cfg)
+                    self._publish(frame, dets, inside, points, state, cfg, ball)
 
     # ------------------------------------------------------------------ goal handling
-    def _on_goal(self, cfg, ball):
+    def _on_goal(self, cfg, ball, points):
         self.goals += 1
         frames = list(self.ring)
-        points = self.store.calibration.get("points") or []
         event_id = self.events.next_id()
         self.last_goal_text = time.strftime("%H:%M:%S")
         log.info("GOAL #%d detected (conf %.2f)", event_id, ball[4] if ball else 0)
@@ -144,17 +157,21 @@ class Pipeline(object):
                          name="goal-%d" % event_id, daemon=True).start()
 
     def _finish_goal(self, cfg, event_id, frames, points, ball):
-        imgs = [self.annotate(f, b, ins, points, None) for f, b, ins in frames]
-        jpegs = encode_frames(imgs, cfg["gc"]["jpeg_quality"])
         gc = cfg["gc"]
+        photo, stamp = self.evidence(frames, points, event_id, cfg["device"]["name"])
+        jpegs = encode_frames([photo], cfg["events"]["photo_quality"])
         meta = {
+            "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp)),
             "confidence": round(ball[4], 3) if ball else None,
+            "look": round(ball[5], 2) if ball else None,
             "method": cfg["goal"]["method"],
             "team_id": gc["team_id"],
             "gc": {"status": "sending" if gc["enabled"] else "disabled", "message": ""},
         }
         self.events.add(event_id, jpegs, meta)
         if gc["enabled"]:
+            jpegs = encode_frames([self.annotate(f, b, ins, points, None, best) for f, b, ins, best, _ in frames],
+                                  gc["jpeg_quality"])
             res = send_goal(gc["host"], gc["port"], gc["team_id"], event_id, jpegs, float(gc["timeout_s"]),
                             bind=gc.get("bind", ""))
             status = {"status": "sent" if res["ok"] else "failed", "message": res["message"], "ms": res["ms"]}
@@ -166,7 +183,32 @@ class Pipeline(object):
         return check_connection(gc["host"], gc["port"], float(gc["timeout_s"]), bind=gc.get("bind", ""))
 
     # ------------------------------------------------------------------ drawing & stream
-    def annotate(self, frame, balls, inside, points, state):
+    def evidence(self, frames, points, event_id, device):
+        """The picture that shows the goal best: the first one with the whole ball in view behind the line.
+
+        A fast ball has already left the picture partly when the goal is decided.
+        """
+        def size(f):
+            b = f[3]
+            return (b[2] - b[0]) * (b[3] - b[1]) if b and f[2] else 0
+        largest = max(size(f) for f in frames)
+        frame, _, _, ball, stamp = next(f for f in frames if size(f) >= 0.9 * largest) if largest else frames[-1]
+        img = frame.copy()
+        h, w = img.shape[:2]
+        # thin lines and no colouring, so that the edge of the ball and the goal line stay visible
+        if points:
+            cv2.polylines(img, [np.array([[int(p[0] * w), int(p[1] * h)] for p in points], np.int32)], True, YELLOW, 1)
+        if ball:
+            x1, y1, x2, y2 = [int(v) for v in ball[:4]]
+            cv2.rectangle(img, (x1, y1), (x2, y2), YELLOW, 1)
+        text = "%s.%03d" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp)), int(stamp % 1 * 1000))
+        text += "   %s goal %d" % (device, event_id)
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        cv2.rectangle(img, (0, 0), (tw + 12, th + 12), BLACK, -1)
+        cv2.putText(img, text, (6, th + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1, cv2.LINE_AA)
+        return img, stamp
+
+    def annotate(self, frame, balls, inside, points, state, best=None):
         img = frame.copy()
         h, w = img.shape[:2]
         if points and len(points) >= 3:
@@ -176,22 +218,23 @@ class Pipeline(object):
             img = cv2.addWeighted(overlay, 0.18, img, 0.82, 0)
             cv2.polylines(img, [poly], True, YELLOW if inside else BLUE, 2, cv2.LINE_AA)
         for ball in balls:
-            x1, y1, x2, y2, conf = [int(v) if i < 4 else v for i, v in enumerate(ball)]
-            color = YELLOW if inside else BLUE
+            x1, y1, x2, y2 = [int(v) for v in ball[:4]]
+            is_ball = ball is best
+            color = ORANGE if not is_ball else YELLOW if inside else BLUE
             cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
-            label = "ball %.2f" % conf
+            label = "%s %.2f" % ("ball" if is_ball else "other", ball[4])
             (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
             ty = max(th + 4, y1)
             cv2.rectangle(img, (x1, ty - th - 4), (x1 + tw + 6, ty), color, -1)
             cv2.putText(img, label, (x1 + 3, ty - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
-                        BLACK if inside else WHITE, 1, cv2.LINE_AA)
+                        WHITE if color == BLUE else BLACK, 1, cv2.LINE_AA)
         if state is not None:
             cv2.putText(img, time.strftime("%H:%M:%S"), (8, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                         WHITE, 1, cv2.LINE_AA)
         return img
 
-    def _publish(self, frame, balls, inside, points, state, cfg):
-        img = self.annotate(frame, balls, inside, points, state)
+    def _publish(self, frame, balls, inside, points, state, cfg, best):
+        img = self.annotate(frame, balls, inside, points, state, best)
         sw = int(cfg["web"]["stream_width"])
         if 0 < sw < img.shape[1]:
             img = cv2.resize(img, (sw, int(img.shape[0] * sw / float(img.shape[1]))), interpolation=cv2.INTER_AREA)
@@ -232,7 +275,12 @@ class Pipeline(object):
             "state": self.logic.state,
             "inside": self.logic.inside,
             "goals": self.goals,
+            "recorded": self.events.recorded,       # counted by the GameController, since the start
+            "unrecorded": self.events.unrecorded,
+            "waiting": self.events.waiting(),       # no answer yet
+            "last_result": self.events.last_result,
             "last_goal": self.last_goal_text,
+            "others": self.others,
             "ball": None if ball is None else {
                 "conf": round(ball[4], 3),
                 "box": [round(ball[0] / w, 4), round(ball[1] / h, 4), round(ball[2] / w, 4), round(ball[3] / h, 4)],

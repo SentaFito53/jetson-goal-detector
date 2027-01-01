@@ -42,7 +42,9 @@ YOLOv5n was chosen for its speed, delay and memory use.
 ## Known limits
 
 - The test photos come from the same session and light as most of the training photos, so the accuracy in other places is unknown.
-- The training photos have no shoes, feet or robots. A foot can be detected as a ball and counted as a goal.
+- The training photos have no shoes, feet or robots. Feet and hands are refused by their color,
+  but a shoe with white parts can still count as a ball.
 - The decision uses the ball's place in the camera picture, not its real position in 3D.
+- Only the ball with the highest confidence can score. A second ball that is seen better hides the first one.
 - The goal area must be set again whenever the camera moves.
 - The final tests with measured shots are not done yet.

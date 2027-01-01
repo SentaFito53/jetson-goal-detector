@@ -20,6 +20,7 @@ from tkinter import messagebox
 from PIL import Image, ImageTk
 
 import control
+import history
 import zone
 
 W, H = 960, 540          # live view; the camera picture is 640x360
@@ -27,6 +28,7 @@ VIEW_FPS = 8             # enough to look at, and light for the Jetson
 BLUE, YELLOW, GREEN, RED = "#2563EB", "#FACC15", "#16A34A", "#DC2626"
 BG, PANEL, TEXT, MUTED, LINE = "#F3F4F6", "#FFFFFF", "#111827", "#6B7280", "#E5E7EB"
 FONT = "Ubuntu"
+NEXT = zone.hint([(0, 0), (1, 0)])  # "Now click once inside the goal."
 STATES = {
     "READY": ("Watching for goals", GREEN),
     "CONFIRMING": ("Ball in the goal area...", YELLOW),
@@ -78,11 +80,15 @@ class App(object):
         self.started = 0.0
         self.visible = True
         self.calibrating = False
-        self.points, self.drag = [], None
+        self.points, self.drag = [], None  # two points on the goal line and one in the goal
+        self.custom = []          # an earlier area that isn't one side of a straight line
+        self.cursor = None
+        self.history = None       # the window with all goals
+        self.seen_result = None   # the newest goal that was shown over the picture
+        self.flash_until = 0.0
         self.old = []             # the goal area in use
         self.raw = None           # newest camera picture without drawing, as JPEG
         self.note = ""            # result of the automatic search
-        self.found = self.other_side = False
         self.asked_zone = False
         self.closing = False
         self.results = []         # functions that threads want to run in the window's thread
@@ -112,7 +118,10 @@ class App(object):
         self.picture = self.view.create_image(0, 0, anchor="nw")
         self.message = self.view.create_text(W // 2, H // 2, fill="white", font=(FONT, 18), justify="center", width=W - 80)
         self.tag = self.view.create_text(12, 10, anchor="nw", fill="white", font=(FONT, 12, "bold"))
+        self.flash_back = self.view.create_rectangle(0, 0, 0, 0, outline="", state="hidden")
+        self.flash = self.view.create_text(W // 2, 60, font=(FONT, 26, "bold"), fill="white", justify="center", width=W - 60)
         self.view.bind("<Button-1>", self._press)
+        self.view.bind("<Motion>", self._hover)
         self.view.bind("<B1-Motion>", self._move)
         self.view.bind("<ButtonRelease-1>", lambda e: setattr(self, "drag", None))
         self.view.bind("<Button-3>", lambda e: self.undo())
@@ -138,9 +147,12 @@ class App(object):
         self.stop_button.pack(fill="x", pady=(8, 0))
         self.cal_button = Button(p, "Set goal area", self.calibrate, BLUE)
         self.cal_button.pack(fill="x", pady=(8, 10))
-        tk.Label(p, text="GOALS SINCE START", bg=PANEL, fg=MUTED, font=(FONT, 10, "bold")).pack(anchor="w")
+        tk.Label(p, text="GOALS RECORDED BY GAMECONTROLLER", bg=PANEL, fg=MUTED, font=(FONT, 9, "bold")).pack(anchor="w")
         self.goals = tk.Label(p, text="-", bg=PANEL, fg=TEXT, font=(FONT, 40, "bold"))
         self.goals.pack(anchor="w")
+        self.unrecorded = tk.Label(p, text="", bg=PANEL, fg=MUTED, font=(FONT, 11, "bold"))
+        self.unrecorded.pack(anchor="w")
+        Button(p, "Goal history", self.show_history, LINE, TEXT, 11).pack(fill="x", pady=(6, 6))
         self.rows = {}
         for name in ("Last goal", "Ball", "Speed", "Camera", "Goal area", "GameController", "Memory", "Temperature"):
             row = tk.Frame(p, bg=PANEL)
@@ -154,14 +166,12 @@ class App(object):
         p = tk.Frame(parent, bg=PANEL)
         tk.Label(p, text="Set goal area", bg=PANEL, fg=TEXT, font=(FONT, 16, "bold")).pack(anchor="w")
         tk.Label(p, bg=PANEL, fg=TEXT, font=(FONT, 11), justify="left", wraplength=260, text=(
-            "Press Find goal line, or click the corners of the area behind the line, one after another.\n\n"
-            "Check that the yellow line is on the edge of the white line that is inside the goal. "
-            "Drag a point to move it, right-click removes the last one.\n\n"
+            "3 clicks:\n1 and 2: both ends of the goal line\n3: anywhere inside the goal\n\n"
+            "Put the line on the edge of the white line that is inside the goal. "
+            "Drag a point to move it. Find goal line does all 3 for you.\n\n"
             "Blue dashes: the area in use now.")).pack(anchor="w", pady=(6, 8))
         self.find_button = Button(p, "Find goal line", self.find_line, BLUE)
-        self.find_button.pack(fill="x")
-        self.side_button = Button(p, "Goal is on the other side", self.swap_side, LINE, TEXT, 11)
-        self.side_button.pack(fill="x", pady=(6, 8))
+        self.find_button.pack(fill="x", pady=(0, 8))
         self.hint = tk.Label(p, bg=PANEL, fg=RED, font=(FONT, 11, "bold"), justify="left", wraplength=260,
                              height=3, anchor="nw")
         self.hint.pack(fill="x")
@@ -306,18 +316,27 @@ class App(object):
         put("GameController", *link)
         if s is None:
             self.goals.config(text="-")
+            self.unrecorded.config(text="")
             for name in self.rows:
                 if name != "GameController":
                     put(name, "-")
             return
-        self.goals.config(text=str(s["goals"]))
+        if "recorded" in s:
+            self.goals.config(text=str(s["recorded"]))
+            self.unrecorded.config(text="Not recorded: %d%s" % (
+                s["unrecorded"], "   waiting: %d" % s["waiting"] if s["waiting"] else ""), fg=MUTED)
+            self._flash(s["last_result"])
+        else:  # the detector was started before the update
+            self.goals.config(text="-")
+            self.unrecorded.config(text="Press Stop, then Start to update.", fg=RED)
         d, mem, temps = s["detector"], s["system"].get("mem") or {}, s["system"].get("temps") or {}
         put("Last goal", s["last_goal"] or "none")
-        put("Ball", "seen (%d%%)" % (s["ball"]["conf"] * 100) if s["ball"] else "not in view")
+        others = "  +%d other" % s["others"] if s.get("others") else ""
+        put("Ball", ("seen (%d%%)" % (s["ball"]["conf"] * 100) if s["ball"] else "not in view") + others)
         put("Speed", "%.0f pictures/s" % d["fps"], TEXT if d["fps"] >= 20 else RED)
         put("Camera", "%.0f fps" % s["camera"]["fps"] if s["camera"]["connected"] else "not connected",
             TEXT if s["camera"]["connected"] else RED)
-        put("Goal area", "%d points" % len(s["calibration"]["points"]) if s["calibrated"] else "not set",
+        put("Goal area", "set" if s["calibrated"] else "not set",
             TEXT if s["calibrated"] else RED)
         put("Memory", "%d of %d MB" % (mem.get("used_mb", 0), mem.get("total_mb", 0)) if mem else "-")
         put("Temperature", "%d °C" % max(temps.values()) if temps else "-")
@@ -327,31 +346,44 @@ class App(object):
         v.delete("zone")
         if not self.calibrating:
             return
+
+        def px(points):
+            return [c for x, y in points for c in (x * W, y * H)]
         if len(self.old) >= 3:
-            v.create_line([c for x, y in self.old + self.old[:1] for c in (x * W, y * H)], fill="#60A5FA", width=2,
-                          dash=(8, 6), tags="zone")
-        pts = [(x * W, y * H) for x, y in self.points]
-        bad = zone.problem(self.points)
-        if len(pts) >= 3:
-            v.create_line([c for p in pts + pts[:1] for c in p], fill=RED if bad else YELLOW, width=2, tags="zone")
-        elif len(pts) == 2:
-            v.create_line([c for p in pts for c in p], fill=YELLOW, width=2, tags="zone")
+            v.create_line(px(self.old + self.old[:1]), fill="#60A5FA", width=2, dash=(8, 6), tags="zone")
+        pts, text = self.points, zone.hint(self.points)
+        if self.custom:
+            pts, text = [], zone.problem(self.custom)
+        new = self.area()
+        if not new and len(pts) == 2 and self.cursor and not zone.hint(pts + [self.cursor]):
+            new = zone.half(pts[0], pts[1], self.cursor)  # shows the side while the mouse moves
+        if new:
+            v.create_polygon(px(new), fill=YELLOW, stipple="gray12", outline="", tags="zone")
+            v.create_line(px(new + new[:1]), fill=YELLOW, width=2, tags="zone")
+        elif len(pts) >= 2:
+            v.create_line(px(pts[:2]), fill=YELLOW, width=2, tags="zone")
         for i, (x, y) in enumerate(pts):
+            x, y = x * W, y * H
             # hollow, so that the edge of the line stays visible under the point
             v.create_oval(x - 9, y - 9, x + 9, y + 9, outline=YELLOW, width=3, tags="zone")
-            v.create_text(min(max(x + 18, 10), W - 20), min(max(y + 18, 10), H - 20), text=str(i + 1),
-                          font=(FONT, 13, "bold"), fill=YELLOW, tags="zone")
-        text = self.note or bad or "Ready to save."
-        self.hint.config(text=text, fg=GREEN if not bad else RED)
-        self.side_button.enable(self.found)
-        self.save_button.enable(not bad)
-        self.undo_button.enable(bool(self.points))
-        self.clear_button.enable(bool(self.points))
+            v.create_text(min(max(x + 18, 10), W - 20), min(max(y + 18, 10), H - 20),
+                          text="GOAL" if i == 2 else str(i + 1), font=(FONT, 13, "bold"), fill=YELLOW, tags="zone")
+        self.hint.config(text=self.note or text or "Ready to save.", fg=RED if text and len(pts) >= 2 and text != NEXT
+                         else TEXT if text else GREEN)
+        self.save_button.enable(not text)
+        self.undo_button.enable(bool(self.points or self.custom))
+        self.clear_button.enable(bool(self.points or self.custom))
+
+    def area(self):
+        """The goal area that would be saved now, or []."""
+        if self.custom:
+            return self.custom
+        return zone.half(*self.points) if len(self.points) == 3 and not zone.hint(self.points) else []
 
     # ------------------------------------------------------------------ goal area
     def calibrate(self):
-        self.points, self.old, self.raw = [], self.ctl.zone(), None
-        self.note, self.found, self.other_side = "", False, False
+        self.points, self.custom, self.old, self.raw = [], [], self.ctl.zone(), None
+        self.note, self.cursor = "", None
         self.calibrating = True
         self.run_panel.pack_forget()
         self.cal_panel.pack(fill="both", expand=True, padx=14, pady=12)
@@ -370,28 +402,33 @@ class App(object):
     def _press(self, event):
         if not self.calibrating:
             return
-        x, y = event.x / float(W), event.y / float(H)
-        self.note = ""
+        x, y = zone.clamp(event.x / float(W), event.y / float(H))
+        self.note, self.custom = "", []
         self.drag = zone.nearest(self.points, x, y, 16.0 / W, 16.0 / H)
         if self.drag is None:
-            self.points.append(zone.snap(x, y))
+            self.points = self.points[:2] + [(x, y)]  # a click with 3 points changes the side of the goal
             self.drag = len(self.points) - 1
         self._draw_zone()
 
     def _move(self, event):
         if self.calibrating and self.drag is not None and self.drag < len(self.points):
-            self.points[self.drag] = zone.snap(event.x / float(W), event.y / float(H))
+            self.points[self.drag] = zone.clamp(event.x / float(W), event.y / float(H))
+            self._draw_zone()
+
+    def _hover(self, event):
+        if self.calibrating and len(self.points) == 2:
+            self.cursor = zone.clamp(event.x / float(W), event.y / float(H))
             self._draw_zone()
 
     def undo(self):
-        if self.calibrating and self.points:
-            self.note, self.found = "", False
-            self.points.pop()
+        if self.calibrating and (self.points or self.custom):
+            self.note, self.custom = "", []
+            self.points = self.points[:-1]
             self._draw_zone()
 
     def find_line(self):
         """Suggests the area from the white line in the picture. The person checks it before saving."""
-        data, side = self.raw, self.other_side
+        data = self.raw
         if not data:
             return
         self.find_button.enable(False)
@@ -405,8 +442,8 @@ class App(object):
                 import findline
                 try:
                     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-                    points = findline.find(img, self.old, side)
-                    note = "Line found. Check the yellow line, then save."
+                    points = zone.three_points(findline.find(img, self.old))
+                    note = "Line found. Check it, then save. Wrong side? Click inside the goal."
                 except findline.NotFound as e:
                     note = str(e)
             except Exception as e:  # shown to the person
@@ -417,36 +454,58 @@ class App(object):
                 if self.calibrating:
                     self.note = note
                     if points:
-                        self.points, self.found = points, True
+                        self.points, self.custom = points, []
                     self._draw_zone()
             self.results.append(finish)
         threading.Thread(target=work, daemon=True).start()
 
-    def swap_side(self):
-        self.other_side = not self.other_side
-        self.find_line()
-
     def clear(self):
-        self.points, self.note, self.found = [], "", False
+        self.points, self.custom, self.note = [], [], ""
         self._draw_zone()
 
     def load_previous(self):
         """First the area in use, to change it; pressed again, the one before."""
-        now, points = self.ctl.zone(), []
+        now, points, shown = self.ctl.zone(), [], self.area()
         backup = self.ctl.backup_file()
         if backup:
             with open(backup) as f:
                 points = [tuple(p) for p in json.load(f)["points"]]
-        self.note, self.found = "", False
-        self.points = list(points if points and (self.points == now or not now) else now)
+        same = len(shown) == len(now) and all(abs(a - b) < 0.001 for p, q in zip(shown, now) for a, b in zip(p, q))
+        area = list(points if points and (same or not now) else now)
+        self.note, self.points = "", zone.three_points(area)
+        self.custom = [] if self.points else area
         self._draw_zone()
 
     def save(self):
-        points = list(self.points)
+        points = self.area()
 
         def done():
             self.cancel()
         self._in_background("Saving...", lambda: self.ctl.save_zone(points), done)
+
+    # ------------------------------------------------------------------ goals
+    def _flash(self, result):
+        """Shows the newest goal over the picture for some seconds."""
+        if result and self.seen_result is not None and result["id"] != self.seen_result:
+            self.view.itemconfig(self.flash, text="GOAL! Recorded." if result["recorded"] else "Goal not recorded\n" + history.short(result["reason"]))
+            x1, y1, x2, y2 = self.view.bbox(self.flash)
+            self.view.coords(self.flash_back, x1 - 20, y1 - 10, x2 + 20, y2 + 10)
+            self.view.itemconfig(self.flash_back, fill=GREEN if result["recorded"] else "#C2410C", state="normal")
+            self.view.tag_raise(self.flash_back)
+            self.view.tag_raise(self.flash)
+            self.flash_until = time.time() + 4
+        self.seen_result = result["id"] if result else 0
+        if self.flash_until and time.time() > self.flash_until:
+            self.flash_until = 0.0
+            self.view.itemconfig(self.flash, text="")
+            self.view.itemconfig(self.flash_back, state="hidden")
+
+    def show_history(self):
+        if self.history is not None and self.history.winfo_exists():
+            self.history.deiconify()
+            self.history.lift()
+        else:
+            self.history = history.History(self.root, self.ctl)
 
     # ------------------------------------------------------------------ start and stop
     def start(self):
@@ -473,6 +532,10 @@ def main():
     ap.add_argument("--start", action="store_true", help="also start the detector (used when the Jetson turns on)")
     args = ap.parse_args()
     root = tk.Tk(className="goal-detector")
+    try:
+        root.iconphoto(True, tk.PhotoImage(file=os.path.join(here, "icon.png"), master=root))
+    except tk.TclError:
+        pass  # the window works without its icon
     lock = open(args.config + ".lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

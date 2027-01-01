@@ -3,6 +3,7 @@
 Both run as separate programs, so closing the window (or a crash of it) doesn't stop goal detection.
 """
 
+import csv
 import json
 import os
 import re
@@ -39,6 +40,7 @@ class Control(object):
         self.cfg = cfg
         self.url = "http://127.0.0.1:%d" % cfg["port"]
         self.events = os.path.join(cfg["detector_dir"], "data", "events")
+        self.goals_csv = os.path.join(cfg["detector_dir"], "data", "goals.csv")
         self.zone_file = os.path.join(cfg["detector_dir"], "config", "calibration.json")
 
     # ---- the two programs
@@ -73,6 +75,7 @@ class Control(object):
             self._run(["./run.sh", "--port", str(self.cfg["port"])] + self.cfg["detector_args"],
                       self.cfg["detector_dir"], os.path.join(self.cfg["detector_dir"], "logs", "detector.log"))
         if self.cfg["send_goals"] and not self.link_pids():
+            os.makedirs(self.events, exist_ok=True)
             self._run(["python3", "goal_link.py", "--host", self.cfg["gamecontroller_host"], "watch", self.events],
                       self.cfg["link_dir"], os.path.join(self.cfg["link_dir"], "logs", "link.log"))
 
@@ -152,6 +155,20 @@ class Control(object):
                 if len(data) < size:
                     return
                 yield data
+
+    # ---- history
+    def history(self):
+        """All goals as dicts (the columns of goals.csv), newest first."""
+        try:
+            with open(self.goals_csv, newline="") as f:
+                return [r for r in csv.DictReader(f) if r.get("goal")][::-1]
+        except OSError:
+            return []
+
+    def photo_file(self, row):
+        """The picture of a goal, or None when it was deleted."""
+        path = os.path.join(os.path.dirname(self.goals_csv), row.get("photo") or "-")
+        return path if os.path.isfile(path) else None
 
     # ---- goal area
     def zone(self):

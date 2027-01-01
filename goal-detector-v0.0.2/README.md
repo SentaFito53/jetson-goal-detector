@@ -47,7 +47,7 @@ goal-detector-v0.0.2/
 │   ├── fake_gc_receiver.py     # pengganti GameController untuk tes kirim gol
 │   └── make_demo_video.py      # video sintetis untuk tes tanpa kamera
 ├── systemd/goal-detector.service
-└── data/events/            # setiap gol disimpan di sini (5 frame + info)
+└── data/events/            # foto setiap gol, satu folder per start
 ```
 
 Dependensi hanya **python3, numpy, OpenCV, dan TensorRT**, yang sudah ada di JetPack 4.6.x.
@@ -153,7 +153,7 @@ Semua angka ini tampil di GUI (tab **Status** dan baris di bawah video):
 - **Latency.** Waktu dari bola masuk sampai GameController menerima gol.
 - **Posisi kamera.** Sudut mana yang paling jelas memperlihatkan garis gawang?
 
-Setiap gol tersimpan di `data/events/NNNN/` (5 frame + `meta.json`) dan bisa dilihat di tab **Events**.
+Setiap gol tersimpan sebagai `data/events/<tanggal_jam start>/<jam gol>.jpg` dan bisa dilihat di tab **Events**.
 
 ## 7. Pengaturan utama (`config/config.json`)
 
@@ -192,3 +192,15 @@ Pengaturan bertanda *restart* di GUI (kamera, backend, port) baru berlaku setela
 - Belum ada autentikasi di GUI maupun di pengiriman ke GameController. Gunakan hanya di jaringan lapangan.
 - Belum membaca status pertandingan dari GameController (PLAYING/READY). Gunakan tombol Start/Stop monitoring.
 - Satu kamera per alat.
+
+## Update of 2027-01-01
+
+- **One ball.** Only the box with the highest confidence is the ball, if its confidence was at least `goal.ball_conf`
+  (0.6) and on average at least `goal.ball_look` (20%) of it is white or orange. Everything else is shown as "other" in orange and
+  can't score. Feet, hands and legs are refused this way; a shoe with white parts is not. A second real ball that is
+  seen better hides the first one.
+- **Recorded or not.** `goal_link.py` writes the GameController's answer next to the data of the goal (`data/events/.goals/NNNN/gc.json`).
+  `data/goals.csv` gets one line per goal: number, date, time, recorded (yes/no), reason, confidence, photo, device.
+- **Evidence.** One photo per goal, for example `data/events/2027-01-01_22-16-05/22-17-31.jpg`: a folder for each start of the
+  detector (date and time of the start) and the time of the goal as name. 640x360, about 40 KB, date and time at the top left. It is the
+  first picture with the whole ball behind the line. The newest `events.keep` (1000) goals keep their photo, about 40 MB.

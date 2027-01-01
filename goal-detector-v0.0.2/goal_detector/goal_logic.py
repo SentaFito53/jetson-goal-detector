@@ -4,6 +4,9 @@ The goal zone is a polygon on the image (set in the web GUI): the area on the gr
 goal line, between the posts. Every ball is followed separately, so a ball that lies still in or
 next to the goal can't be mixed up with another one.
 
+Only one of them is "the ball": the one with the highest confidence that also looks like a ball (see
+ball_look.py). Only the ball can score; everything else (a foot, a hand) is shown as "other".
+
 A goal is counted when a ball is completely in the zone for
   - `confirm_tracked` frames in a row, if it was followed from outside into the zone, or
   - `confirm_frames` frames in a row, if it was seen in the zone first (a very fast shot).
@@ -28,6 +31,9 @@ GATE = 0.8           # a ball may be this many ball sizes away from where it was
 FAR_GATE = 3.0       # the same for a ball that was not found near: it may have been shot
 RESTING = 3.0        # a ball that is slower than this many ball sizes per second did not jump far
 SAME_SPOT = 0.5      # in ball sizes
+LOOKS = 5            # a ball must look like one on average over this many pictures (a foot does now and then)
+BEST_S = 0.1         # a ball may lose the first place for this long
+FADE = 0.4           # a track keeps its best confidence, which fades to this share within a second
 
 
 def in_zone(poly, box, method, overlap_pct):
@@ -69,6 +75,22 @@ class Track(object):
         self.was_outside = False  # seen outside the zone since it was found or released
         self.held = False         # already counted, or it was in the zone from the start
         self.in_count = self.out_count = self.miss = 0
+        self.score = 0.0          # best confidence, fading
+        self.scored_at = now
+        self.looks = []           # how much it looked like a ball in the last pictures
+        self.looked = False       # did it ever look like a ball?
+        self.best = None          # when it was the best one
+
+    def rate(self, box, now, min_look):
+        """box may have a 6th value: how much it looks like a ball."""
+        self.score = max(box[4], self.score * FADE ** max(0.0, now - self.scored_at))
+        self.scored_at = now
+        self.looks = (self.looks + [box[5] if len(box) > 5 else 1.0])[-LOOKS:]
+        self.looks_now = sum(self.looks) / len(self.looks) >= min_look
+        self.looked = self.looked or self.looks_now
+
+    def is_candidate(self, min_conf):
+        return self.looks_now and self.score >= min_conf
 
     def expected(self, now):
         dt = min(now - self.seen, LOST_AFTER_S)
@@ -89,7 +111,8 @@ class GoalLogic(object):
     def __init__(self):
         self.armed = False
         self.state = IDLE
-        self.inside = False       # is a ball in the zone in the newest frame?
+        self.inside = False       # is the ball in the zone in the newest frame?
+        self.ball = None          # the ball in the newest frame (one of the given boxes)
         self.tracks = []
         self.lost = []            # held balls that disappeared
         self.start_count = 0      # frames since the start; balls already in the zone are held
@@ -101,9 +124,13 @@ class GoalLogic(object):
         self.tracks, self.lost, self.start_count = [], [], 0
 
     def update(self, balls, frame_shape, points, gcfg, now=None):
-        """balls: list of (x1,y1,x2,y2,conf). points: normalised polygon. Returns the ball that scored, or None."""
+        """balls: list of (x1,y1,x2,y2,conf[,look]). points: normalised polygon. Returns the ball that scored, or None."""
         now = time.time() if now is None else now
         balls = _without_doubles(balls or [])
+        min_conf, min_look = float(gcfg.get("ball_conf", 0.0)), float(gcfg.get("ball_look", 0.0))
+        # without tracks (not armed or no zone) only the newest picture decides
+        good = [b for b in balls if b[4] >= min_conf and (len(b) < 6 or b[5] >= min_look)]
+        self.ball = good[0] if good else None
         if not points or len(points) < 3:
             self.inside = False
             self.tracks, self.lost, self.start_count = [], [], 0
@@ -112,7 +139,7 @@ class GoalLogic(object):
         h, w = frame_shape[:2]
         poly = np.array([[p[0] * w, p[1] * h] for p in points], dtype=np.float32)
         inside = [in_zone(poly, b, gcfg["method"], float(gcfg["overlap_pct"])) for b in balls]
-        self.inside = any(inside)
+        self.inside = any(i for b, i in zip(balls, inside) if b is self.ball)
         if not self.armed:
             self.state = IDLE
             return None
@@ -127,6 +154,13 @@ class GoalLogic(object):
 
         self._forget(now)
         seen = self._follow(balls, inside, now, absent)
+        for t in seen:
+            t.rate(t.box, now, min_look)
+        best = [t for t in seen if t.is_candidate(min_conf)]
+        best = max(best, key=lambda t: t.score) if best else None
+        if best:
+            best.best = now
+        self.ball, self.inside = (best.box, best.inside) if best else (None, False)
         goal = None
         for t in self.tracks:
             if t not in seen:
@@ -140,7 +174,8 @@ class GoalLogic(object):
                 t.in_count += 1
                 if starting and not t.was_outside:
                     t.held = True
-                if not t.held and t.in_count >= (confirm_tracked if t.was_outside else confirm):
+                is_ball = t.best is not None and now - t.best <= BEST_S
+                if is_ball and not t.held and t.in_count >= (confirm_tracked if t.was_outside else confirm):
                     t.held, t.was_outside = True, False
                     if now - self.last_goal_time >= float(gcfg["cooldown_s"]):
                         self.last_goal_time, goal = now, t.box
@@ -156,9 +191,9 @@ class GoalLogic(object):
                 if not t.held:
                     t.was_outside = True
 
-        if any(t.in_count and not t.held for t in self.tracks):
+        if best and best.in_count and not best.held:
             self.state = CONFIRMING
-        elif starting or any(t.held for t in self.tracks):
+        elif starting or any(t.held and t.looked for t in self.tracks):
             self.state = LOCKED
         else:
             self.state = READY
@@ -167,7 +202,7 @@ class GoalLogic(object):
     def _forget(self, now):
         """Stop following balls that were not seen for a while, but remember held ones."""
         for t in self.tracks:
-            if now - t.seen > LOST_AFTER_S and t.held:
+            if now - t.seen > LOST_AFTER_S and t.held and t.best is not None:
                 self.lost.append(t)
         self.lost = self.lost[-5:]
         self.tracks = [t for t in self.tracks if now - t.seen <= LOST_AFTER_S]

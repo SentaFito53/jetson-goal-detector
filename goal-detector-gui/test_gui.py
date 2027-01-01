@@ -19,9 +19,28 @@ class Zone(unittest.TestCase):
         self.assertIn("cross", zone.problem([(0, .5), (1, 1), (1, .5), (0, 1)]))
         self.assertIn("small", zone.problem([(0, .5), (.01, .5), (0, .51)]))
 
-    def test_snap(self):
-        self.assertEqual(zone.snap(-.1, .99), (0.0, 1.0))
-        self.assertEqual(zone.snap(.01, .5), (0.0, .5))
+    def test_three_points(self):
+        below = zone.half((.2, .5), (.8, .5), (.5, .9))
+        self.assertEqual(sorted(below), [(0, .5), (0, 1), (1, .5), (1, 1)])
+        self.assertEqual(sorted(zone.half((.8, .5), (.2, .5), (.1, .1))), [(0, 0), (0, .5), (1, 0), (1, .5)])
+        for a, b, c in (((.2, .4), (.7, .6), (.5, .9)), ((.5, .1), (.45, .9), (.9, .5)), ((0, 0), (1, 1), (.9, .1)),
+                        ((.1, .6), (.6, .95), (.1, .9)), ((.1, .6), (.6, .95), (.9, .1))):
+            self.assertEqual(zone.hint([a, b, c]), "")
+            new = zone.half(a, b, c)
+            self.assertEqual(zone.problem(new), "")
+            again = zone.three_points(new)               # the same area when it is opened again
+            self.assertAlmostEqual(zone.area(zone.half(*again)), zone.area(new), 3)
+            self.assertAlmostEqual(zone.area(new) + zone.area(zone.half(a, b, (2 * a[0] - c[0], 2 * a[1] - c[1]))), 1, 6)
+
+    def test_hints(self):
+        self.assertIn("one end", zone.hint([]))
+        self.assertIn("other end", zone.hint([(0, .5)]))
+        self.assertIn("inside the goal", zone.hint([(0, .5), (1, .5)]))
+        self.assertIn("too near", zone.hint([(0, .5), (.05, .5)]))
+        self.assertIn("too near", zone.hint([(0, .5), (1, .5), (.5, .51)]))
+
+    def test_area_that_is_no_half(self):
+        self.assertEqual(zone.three_points([(.2, .5), (.8, .5), (.8, .9), (.2, .9)]), [])
 
     def test_nearest(self):
         pts = [(0, .5), (1, .5)]

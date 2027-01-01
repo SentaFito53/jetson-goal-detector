@@ -112,10 +112,22 @@ class GoalLinkTest(unittest.TestCase):
             store("0002")
             time.sleep(0.1)
             store("0002", gc="sent")
+            store("0003", result={"recorded": False})  # an old goal that was moved here
             time.sleep(0.1)
             stop.set()
             thread.join()
             self.assertEqual(seen, ["0002"])
+
+    def test_answer_for_the_detector(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(folder + "/0001")
+            for step, recorded in ((1, True), (3, True), (4, False), (2, False)):
+                code, text = goal_link.deliver(StandIn([step]).address, DEVICE)
+                goal_link.write_answer(folder, "0001", code, text)
+                with open(folder + "/0001/gc.json") as f:
+                    answer = json.load(f)
+                self.assertEqual((answer["recorded"], answer["text"]), (recorded, goal_link.OUTCOMES[step][1]))
+            goal_link.write_answer(folder, "0009", 1, "deleted meanwhile")
 
 
 if __name__ == "__main__":

@@ -40,6 +40,8 @@ DEFAULTS = {
         "absent_release_s": 10.0,  # ...or seconds without seeing it in the zone (it was carried away)
         "max_miss_frames": 1,   # frames the ball may be undetected without breaking confirmation
         "cooldown_s": 3.0,
+        "ball_conf": 0.6,       # only the best box counts as the ball, and only from this confidence
+        "ball_look": 0.20,      # ...and if this share of it is white or orange (feet up to about 0.15); 0 = off
         "auto_arm": True,       # start monitoring automatically on boot
     },
     "gc": {
@@ -59,7 +61,7 @@ DEFAULTS = {
         "stream_width": 640,
         "stream_quality": 70,
     },
-    "events": {"dir": "data/events", "keep": 200},
+    "events": {"dir": "data/events", "keep": 1000, "photo_quality": 50},  # about 40 KB per goal
 }
 
 # keys that only take effect after a restart

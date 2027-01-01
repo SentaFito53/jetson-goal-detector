@@ -37,7 +37,8 @@ For another user than `nano`, change the paths in the two `.desktop` files. To s
 
 ## 4. Set the goal area
 
-Open **Goal Detector**, press Start, then **Set goal area** and **Find goal line**. Check that the yellow line is on the edge of
+Open **Goal Detector**, press Start, then **Set goal area** and **Find goal line** (or click both ends
+of the line and a point inside the goal). Check that the yellow line is on the edge of
 the white line inside the goal, then save. Do this again whenever the camera moves.
 
 ## 5. GameController
